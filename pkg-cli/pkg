@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""
+OpenClawKB CLI - Unified command interface for Personal Knowledge Graph
+
+Usage:
+    pkg <command> [options]
+
+Commands:
+    index build     Build complete index
+    index search    Search indexed content
+    index stats     Show index statistics
+    index status    Show index status
+
+    graph query     Query knowledge graph
+    graph stats     Show graph statistics
+    graph list      List graph nodes
+
+    intent predict  Predict intent from text
+    intent suggest  Get intent suggestions
+
+    context get     Get conversation context
+    context search  Search context
+"""
+
+import sys
+import os
+import argparse
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pkg import Indexer, KnowledgeGraph, IntentPredictor
+
+
+def cmd_index(args):
+    """Index management commands."""
+    indexer = Indexer(
+        workspace=args.workspace or os.path.expanduser("~/.openclaw/workspace"),
+        db_path=args.db or os.path.expanduser("~/.openclaw/.personal-kg/index.db")
+    )
+
+    if args.subcommand == 'build':
+        print("🔨 Building index...")
+        stats = indexer.build_all()
+        print(f"✅ Indexed:")
+        print(f"   📄 {stats.total_files} files")
+        print(f"   📦 {stats.total_blocks} blocks")
+        print(f"   📝 {stats.total_lines} lines")
+        print(f"   💾 {stats.db_size_kb:.1f} KB database")
+
+    elif args.subcommand == 'search':
+        results = indexer.search(args.query, level=args.level, limit=args.limit)
+        if not results:
+            print("No results found.")
+        else:
+            print(f"🔍 Found {len(results)} results:\n")
+            for i, r in enumerate(results, 1):
+                print(f"  {i}. [{r.block_type}] {r.path}:{r.line_number}")
+                print(f"     {r.snippet[:100]}...")
+                print()
+
+    elif args.subcommand == 'stats':
+        stats = indexer.get_stats()
+        print("📊 Index Statistics:")
+        print(f"   📄 Files: {stats.total_files}")
+        print(f"   📦 Blocks: {stats.total_blocks}")
+        print(f"   📝 Lines: {stats.total_lines}")
+        print(f"   💾 Database: {stats.db_size_kb:.1f} KB")
+
+    elif args.subcommand == 'status':
+        stats = indexer.get_stats()
+        if stats.total_files > 0:
+            print(f"✅ Index ready ({stats.total_files} files)")
+        else:
+            print("⚠️  Index empty. Run 'pkg index build' first.")
+
+    indexer.close()
+
+
+def cmd_graph(args):
+    """Graph management commands."""
+    kg = KnowledgeGraph(
+        db_path=args.db or os.path.expanduser("~/.openclaw/.personal-kg/index.db")
+    )
+
+    if args.subcommand == 'query':
+        results = kg.query(args.query)
+        if not results:
+            print("No results found.")
+        else:
+            print(f"📊 Found {len(results)} results:\n")
+            for r in results:
+                print(f"  {r}")
+
+    elif args.subcommand == 'stats':
+        stats = kg.get_stats()
+        print("📊 Graph Statistics:")
+        print(f"   🔷 Nodes: {stats['total_nodes']}")
+        print(f"   🔗 Edges: {stats['total_edges']}")
+        if stats.get('by_type'):
+            print("   By type:")
+            for ntype, count in stats['by_type'].items():
+                print(f"      - {ntype}: {count}")
+
+    elif args.subcommand == 'list':
+        nodes = kg.list_nodes(node_type=args.type, limit=args.limit)
+        if not nodes:
+            print("No nodes found.")
+        else:
+            print(f"📋 Found {len(nodes)} nodes:\n")
+            for n in nodes:
+                print(f"  [{n.node_type}] {n.name}")
+
+    kg.close()
+
+
+def cmd_intent(args):
+    """Intent prediction commands."""
+    predictor = IntentPredictor(
+        db_path=args.db or os.path.expanduser("~/.openclaw/.personal-kg/index.db")
+    )
+
+    if args.subcommand == 'predict':
+        prediction = predictor.predict(args.text)
+
+        print("🧠 Intent Prediction:")
+        print(f"")
+        print(f"  🎯 Intent: {prediction.intent}")
+        print(f"  📊 Confidence: {prediction.confidence:.1%}")
+        print(f"  📝 Explanation: {prediction.explanation}")
+
+        if prediction.params:
+            print(f"  ⚙️  Parameters:")
+            for k, v in prediction.params.items():
+                print(f"     - {k}: {v}")
+
+        if prediction.confidence >= 0.8:
+            print(f"  ✅ High confidence - ready to execute")
+        elif prediction.confidence >= 0.5:
+            print(f"  ⚠️  Medium confidence - verify before execution")
+        else:
+            print(f"  ❌ Low confidence - need more context")
+
+    elif args.subcommand == 'suggest':
+        suggestions = predictor.get_suggestions(args.partial)
+        if suggestions:
+            print("💡 Suggestions:")
+            for s in suggestions:
+                print(f"  - {s}")
+        else:
+            print("No suggestions available.")
+
+    predictor.close()
+
+
+def cmd_context(args):
+    """Context management commands."""
+    kg = KnowledgeGraph(
+        db_path=args.db or os.path.expanduser("~/.openclaw/.personal-kg/index.db")
+    )
+
+    if args.subcommand == 'get':
+        # Extract entities from text
+        extracted = kg.extract_from_text(args.text, session_id=args.session)
+        print(f"📝 Extracted {len(extracted)} entities:")
+        for node, related in extracted:
+            if related:
+                print(f"  [{node.node_type}] {node.name} -> {related.node_type}")
+            else:
+                print(f"  [{node.node_type}] {node.name}")
+
+    kg.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="OpenClawKB CLI - Personal Knowledge Graph CLI",
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+
+    parser.add_argument(
+        '--db',
+        help='Database path (default: ~/.openclaw/.personal-kg/index.db)'
+    )
+    parser.add_argument(
+        '--workspace',
+        help='Workspace path (default: ~/.openclaw/workspace)'
+    )
+
+    subparsers = parser.add_subparsers(dest='command', help='Command to run')
+
+    # Index subcommand
+    index_parser = subparsers.add_parser('index', help='Index management')
+    index_subparsers = index_parser.add_subparsers(dest='subcommand', help='Index commands')
+    index_subparsers.add_parser('build', help='Build complete index')
+    index_search = index_subparsers.add_parser('search', help='Search content')
+    index_search.add_argument('query', help='Search query')
+    index_search.add_argument('--level', choices=['file', 'block', 'line'], default='block', help='Search level')
+    index_search.add_argument('--limit', type=int, default=10, help='Max results')
+    index_subparsers.add_parser('stats', help='Show statistics')
+    index_subparsers.add_parser('status', help='Show status')
+
+    # Graph subcommand
+    graph_parser = subparsers.add_parser('graph', help='Graph management')
+    graph_subparsers = graph_parser.add_subparsers(dest='subcommand', help='Graph commands')
+    graph_query = graph_subparsers.add_parser('query', help='Query graph')
+    graph_query.add_argument('query', help='Cypher-like query')
+    graph_subparsers.add_parser('stats', help='Show statistics')
+    graph_list = graph_subparsers.add_parser('list', help='List nodes')
+    graph_list.add_argument('--type', help='Filter by node type')
+    graph_list.add_argument('--limit', type=int, default=100, help='Max results')
+
+    # Intent subcommand
+    intent_parser = subparsers.add_parser('intent', help='Intent prediction')
+    intent_subparsers = intent_parser.add_subparsers(dest='subcommand', help='Intent commands')
+    intent_predict = intent_subparsers.add_parser('predict', help='Predict intent')
+    intent_predict.add_argument('text', help='Text to analyze')
+    intent_suggest = intent_subparsers.add_parser('suggest', help='Get suggestions')
+    intent_suggest.add_argument('partial', help='Partial input')
+
+    # Context subcommand
+    ctx_parser = subparsers.add_parser('context', help='Context management')
+    ctx_subparsers = ctx_parser.add_subparsers(dest='subcommand', help='Context commands')
+    ctx_get = ctx_subparsers.add_parser('get', help='Extract context')
+    ctx_get.add_argument('text', help='Text to analyze')
+    ctx_get.add_argument('--session', help='Session ID')
+
+    args = parser.parse_args()
+
+    if not args.command:
+        parser.print_help()
+        sys.exit(1)
+
+    if args.command == 'index':
+        cmd_index(args)
+    elif args.command == 'graph':
+        cmd_graph(args)
+    elif args.command == 'intent':
+        cmd_intent(args)
+    elif args.command == 'context':
+        cmd_context(args)
+    else:
+        parser.print_help()
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
